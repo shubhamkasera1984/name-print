@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stitch Your Name</title>
+<style>
+@font-face{font-family:"Dancing Script";src:url(fonts/dancing-script.ttf)}
+@font-face{font-family:"Parisienne";src:url(fonts/parisienne.ttf)}
+@font-face{font-family:"Homemade Apple";src:url(fonts/homemade-apple.ttf)}
+@font-face{font-family:"Rochester";src:url(fonts/rochester.ttf)}
+:root{--ink:#2b1e15;--soft:#7a6a5c;--line:#ddd5c8;--paper:#f6f3ee;--thread:#4a2f25}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 56px}
+h1{font:400 40px/1.1 "Parisienne",cursive;margin:6px 0 4px}
+.lead{margin:0 0 18px;color:var(--soft)}
+.stage{background:#fff;border:1px solid var(--line);border-radius:6px;padding:8px}
+canvas{display:block;width:100%;height:auto;border-radius:3px}
+.hint{font-size:13px;color:var(--soft);margin:8px 2px 0}
+section{margin-top:22px}
+label,.lab{display:block;font-weight:600;margin:0 0 8px}
+input[type=text]{width:100%;font:inherit;font-size:20px;padding:12px 14px;border:1.5px solid var(--line);border-radius:6px;background:#fff;color:var(--ink)}
+input[type=text]:focus-visible,button:focus-visible{outline:3px solid #8aa3c7;outline-offset:2px}
+.fonts{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.fontbtn{border:1.5px solid var(--line);background:#fff;border-radius:6px;padding:8px 6px;min-height:64px;font-size:30px;line-height:1.2;color:var(--ink);cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.fontbtn[aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.designs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.dbtn{padding:0;border:2px solid transparent;border-radius:5px;background:none;cursor:pointer;overflow:hidden}
+.dbtn img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:3px}
+.dbtn[aria-pressed=true]{border-color:var(--ink)}
+.dname{margin:8px 0 0;font-size:14px;color:var(--soft)}
+.swatches{display:flex;gap:12px}
+.sw{width:44px;height:44px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1.5px var(--line);cursor:pointer;padding:0}
+.sw[aria-pressed=true]{box-shadow:0 0 0 2.5px var(--ink)}
+.go{width:100%;font:inherit;font-weight:600;font-size:18px;padding:16px;border:0;border-radius:6px;background:var(--ink);color:#fff;cursor:pointer;margin-top:26px}
+.go:disabled{background:#b9b0a5;cursor:not-allowed}
+.msg{min-height:22px;margin:10px 0 0;font-size:14px;color:var(--soft)}
+@media(min-width:620px){.designs{grid-template-columns:repeat(6,1fr)}.fonts{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<main>
+<h1>Stitch your name</h1>
+<p class="lead">Type a name, choose a fabric, a lettering style and a thread color. Then download your print.</p>
+
+<div class="stage"><canvas id="cv" width="2336" height="1760" role="img" aria-label="Preview of your stitched name print"></canvas></div>
+<p class="hint" id="hint">Preview. Type a name to make it yours.</p>
+
+<section>
+<label for="name">Name</label>
+<input id="name" type="text" maxlength="16" placeholder="Margot" autocomplete="off" autocapitalize="words" spellcheck="false">
+</section>
+
+<section>
+<div class="lab">Lettering</div>
+<div class="fonts" id="fonts"></div>
+</section>
+
+<section>
+<div class="lab">Fabric</div>
+<div class="designs" id="designs"></div>
+<p class="dname" id="dname"></p>
+</section>
+
+<section>
+<div class="lab">Thread color</div>
+<div class="swatches" id="sw"></div>
+</section>
+
+<button class="go" id="go" disabled>Download my print</button>
+<p class="msg" id="msg" role="status"></p>
+</main>
+
+<script>
+const FONTS=[{k:"Dancing Script",label:"Margot",n:"Casual"},{k:"Parisienne",label:"Margot",n:"Formal"},{k:"Homemade Apple",label:"Margot",n:"Handwritten"},{k:"Rochester",label:"Margot",n:"Classic"}];
+const S=2;
+let DESIGNS=[],state={name:"",font:0,design:0,color:0},images={},downloads=null,token=0;
+const cv=document.getElementById("cv"),ctx=cv.getContext("2d");
+const $=id=>document.getElementById(id);
+
+function mulberry(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function hex(h){return[1,3,5].map(i=>parseInt(h.slice(i,i+2),16))}
+function cleanName(s){
+  s=s.replace(/[^A-Za-zÀ-ÿ '\-.]/g,"").replace(/\s+/g," ").trimStart();
+  return s.replace(/(^|[ \-])([a-zà-ÿ])/g,(m,a,b)=>a+b.toUpperCase());
+}
+function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=src})}
+async function getBg(id){if(!images[id])images[id]=await loadImg("bg/"+id+".jpg");return images[id]}
+
+async function render(){
+  const my=++token, d=DESIGNS[state.design];
+  const bg=await getBg(d.id); if(my!==token)return;
+  const fam=FONTS[state.font].k;
+  try{await document.fonts.load('64px "'+fam+'"')}catch(e){}
+  if(my!==token)return;
+  const W=bg.naturalWidth*S,H=bg.naturalHeight*S;
+  if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+  ctx.imageSmoothingQuality="high";ctx.drawImage(bg,0,0,W,H);
+  const name=(state.name||"Margot");
+  const [x0,y0,x1,y1]=d.panel.map(v=>v*S),pw=x1-x0,ph=y1-y0;
+  const m=document.createElement("canvas");m.width=W;m.height=H;const mc=m.getContext("2d",{willReadFrequently:true});
+  let size=400,w,h,inkL,inkT,tm;
+  for(;size>40;size-=8){
+    mc.font=size+'px "'+fam+'"';tm=mc.measureText(name);
+    inkL=-tm.actualBoundingBoxLeft;w=tm.actualBoundingBoxRight-inkL;
+    inkT=-tm.actualBoundingBoxAscent;h=tm.actualBoundingBoxDescent-inkT;
+    if(w<=Math.min(pw*0.82,W*0.46)&&h<=ph*0.62)break;
+  }
+  const dx=x0+(pw-w)/2-inkL,dy=y0+(ph-h)/2-inkT;
+  mc.fillStyle="#fff";mc.textBaseline="alphabetic";mc.font=size+'px "'+fam+'"';mc.fillText(name,dx,dy);
+  const bx0=Math.max(0,Math.floor(dx+inkL)-4),by0=Math.max(0,Math.floor(dy+inkT)-4);
+  const bw=Math.min(W-bx0,Math.ceil(w)+8),bh=Math.min(H-by0,Math.ceil(h)+8);
+  const data=mc.getImageData(bx0,by0,bw,bh).data;
+  const col=hex(d.colors[state.color]),rnd=mulberry(7),grid=10,xs=5;
+  ctx.lineCap="butt";
+  for(let y=0;y<bh;y+=grid){for(let x=0;x<bw;x+=grid){
+    if(data[(y*bw+x)*4+3]>128){
+      const X=bx0+x,Y=by0+y,k=0.88+rnd()*0.26;
+      const c=col.map(v=>Math.min(255,Math.round(v*k))),hl=c.map(v=>Math.min(255,Math.round(v*1.35+12)));
+      ctx.shadowColor="rgba(40,28,20,.5)";ctx.shadowBlur=2;ctx.shadowOffsetX=1;ctx.shadowOffsetY=2;
+      ctx.strokeStyle="rgb("+c+")";ctx.lineWidth=3;
+      ctx.beginPath();ctx.moveTo(X-xs,Y-xs);ctx.lineTo(X+xs,Y+xs);ctx.moveTo(X-xs,Y+xs);ctx.lineTo(X+xs,Y-xs);ctx.stroke();
+      ctx.shadowColor="transparent";ctx.shadowBlur=0;ctx.shadowOffsetX=0;ctx.shadowOffsetY=0;
+      ctx.strokeStyle="rgba("+hl+",.6)";ctx.lineWidth=1;
+      ctx.beginPath();ctx.moveTo(X-xs+1,Y-xs);ctx.lineTo(X+xs+1,Y+xs);ctx.moveTo(X-xs+1,Y+xs);ctx.lineTo(X+xs+1,Y-xs);ctx.stroke();
+    }}}
+}
+let timer;function queue(){clearTimeout(timer);timer=setTimeout(render,120)}
+
+function build(){
+  const fb=$("fonts");
+  FONTS.forEach((f,i)=>{const b=document.createElement("button");b.className="fontbtn";b.style.fontFamily='"'+f.k+'"';b.setAttribute("aria-label",f.n+" lettering");b.textContent=f.label;b.onclick=()=>{state.font=i;sync();queue()};fb.appendChild(b)});
+  const db=$("designs");
+  DESIGNS.forEach((d,i)=>{const b=document.createElement("button");b.className="dbtn";b.setAttribute("aria-label",d.name);const im=new Image();im.src="th/"+d.id+".jpg";im.alt="";b.appendChild(im);b.onclick=()=>{state.design=i;state.color=0;sync();queue()};db.appendChild(b)});
+  sync();
+}
+function sync(){
+  [...$("fonts").children].forEach((b,i)=>b.setAttribute("aria-pressed",i===state.font));
+  [...$("designs").children].forEach((b,i)=>b.setAttribute("aria-pressed",i===state.design));
+  const d=DESIGNS[state.design];$("dname").textContent=d.name;
+  const sw=$("sw");sw.textContent="";
+  d.colors.forEach((c,i)=>{const b=document.createElement("button");b.className="sw";b.style.background=c;b.setAttribute("aria-label","Thread color "+(i+1));b.setAttribute("aria-pressed",i===state.color);b.onclick=()=>{state.color=i;sync();queue()};sw.appendChild(b)});
+  $("go").disabled=!state.name.trim();
+  $("hint").textContent=state.name.trim()?"Looks right? Check the spelling before you download.":"Preview. Type a name to make it yours.";
+}
+$("name").addEventListener("input",e=>{const c=cleanName(e.target.value);if(c!==e.target.value)e.target.value=c;state.name=c;sync();queue()});
+
+$("go").addEventListener("click",async()=>{
+  const msg=$("msg");msg.textContent="";
+  await render();
+  const blob=await new Promise(r=>cv.toBlob(r,"image/png"));
+  const fname=(state.name.trim().replace(/[^A-Za-z0-9À-ÿ]+/g,"-")||"name")+"-stitched-print.png";
+  try{
+    if(downloads){await downloads.save({filename:fname,data:blob});msg.textContent="Saved. Check your downloads."}
+    else{const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=fname;document.body.appendChild(a);a.click();a.remove();msg.textContent="Your download should start now."}
+  }catch(e){msg.textContent=(e&&e.code==="declined")?"Download cancelled.":"The download did not start. Press and hold the preview to save it."}
+});
+
+(async()=>{
+  try{DESIGNS=await (await fetch("designs.json")).json()}catch(e){$("msg").textContent="The designs did not load. Please reload the page.";return}
+  build();render();
+  try{if(window.claude&&window.claude.use)downloads=await window.claude.use("downloads")}catch(e){downloads=null}
+})();
+</script>
+</body>
+</html>
