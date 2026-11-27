@@ -34,6 +34,7 @@ input[type=text]:focus-visible,button:focus-visible{outline:3px solid #8aa3c7;ou
 .sw{width:44px;height:44px;border-radius:50%;border:3px solid #fff;box-shadow:0 0 0 1.5px var(--line);cursor:pointer;padding:0}
 .sw[aria-pressed=true]{box-shadow:0 0 0 2.5px var(--ink)}
 .go{width:100%;font:inherit;font-weight:600;font-size:18px;padding:16px;border:0;border-radius:6px;background:var(--ink);color:#fff;cursor:pointer;margin-top:26px}
+.go.alt{background:#fff;color:var(--ink);border:1.5px solid var(--ink);margin-top:12px}
 .go:disabled{background:#b9b0a5;cursor:not-allowed}
 .msg{min-height:22px;margin:10px 0 0;font-size:14px;color:var(--soft)}
 @media(min-width:620px){.designs{grid-template-columns:repeat(6,1fr)}.fonts{grid-template-columns:repeat(4,1fr)}}
@@ -68,7 +69,9 @@ input[type=text]:focus-visible,button:focus-visible{outline:3px solid #8aa3c7;ou
 <div class="swatches" id="sw"></div>
 </section>
 
-<button class="go" id="go" disabled>Download my print</button>
+<button class="go" id="go" disabled>Download PNG</button>
+<button class="go alt" id="gopdf" disabled>Download PDF for printing</button>
+<p class="hint">PNG: 2336 x 1760 px, 300 dpi. Prints best up to 12 x 9 inches.</p>
 <p class="msg" id="msg" role="status"></p>
 </main>
 
@@ -141,20 +144,56 @@ function sync(){
   const d=DESIGNS[state.design];$("dname").textContent=d.name;
   const sw=$("sw");sw.textContent="";
   d.colors.forEach((c,i)=>{const b=document.createElement("button");b.className="sw";b.style.background=c;b.setAttribute("aria-label","Thread color "+(i+1));b.setAttribute("aria-pressed",i===state.color);b.onclick=()=>{state.color=i;sync();queue()};sw.appendChild(b)});
-  $("go").disabled=!state.name.trim();
+  $("go").disabled=$("gopdf").disabled=!state.name.trim();
   $("hint").textContent=state.name.trim()?"Looks right? Check the spelling before you download.":"Preview. Type a name to make it yours.";
 }
 $("name").addEventListener("input",e=>{const c=cleanName(e.target.value);if(c!==e.target.value)e.target.value=c;state.name=c;sync();queue()});
 
-$("go").addEventListener("click",async()=>{
-  const msg=$("msg");msg.textContent="";
-  await render();
-  const blob=await new Promise(r=>cv.toBlob(r,"image/png"));
-  const fname=(state.name.trim().replace(/[^A-Za-z0-9À-ÿ]+/g,"-")||"name")+"-stitched-print.png";
+
+const CRC=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(u8){let c=0xFFFFFFFF;for(let i=0;i<u8.length;i++)c=CRC[(c^u8[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function addDpi(png,dpi){
+  const ppm=Math.round(dpi/0.0254),chunk=new Uint8Array(21),dv=new DataView(chunk.buffer);
+  dv.setUint32(0,9);chunk.set([0x70,0x48,0x59,0x73],4);dv.setUint32(8,ppm);dv.setUint32(12,ppm);chunk[16]=1;
+  dv.setUint32(17,crc32(chunk.subarray(4,17)));
+  const out=new Uint8Array(png.length+21);out.set(png.subarray(0,33));out.set(chunk,33);out.set(png.subarray(33),54);return out;
+}
+async function makePdf(canvas){
+  const jb=await new Promise(r=>canvas.toBlob(r,"image/jpeg",0.95));
+  const jpg=new Uint8Array(await jb.arrayBuffer()),enc=new TextEncoder();
+  const W=864,H=648,parts=[],offs=[];let len=0;
+  const push=x=>{const u=typeof x==="string"?enc.encode(x):x;parts.push(u);len+=u.length};
+  push("%PDF-1.4\n");
+  const obj=(n,body)=>{offs[n]=len;push(n+" 0 obj\n"+body+"\nendobj\n")};
+  obj(1,"<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2,"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+  obj(3,"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 "+W+" "+H+"] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>");
+  const cs="q "+W+" 0 0 "+H+" 0 0 cm /Im0 Do Q";
+  obj(4,"<< /Length "+cs.length+" >>\nstream\n"+cs+"\nendstream");
+  offs[5]=len;push("5 0 obj\n<< /Type /XObject /Subtype /Image /Width "+canvas.width+" /Height "+canvas.height+" /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+jpg.length+" >>\nstream\n");
+  push(jpg);push("\nendstream\nendobj\n");
+  const xr=len;let x="xref\n0 6\n0000000000 65535 f \n";
+  for(let i=1;i<=5;i++)x+=String(offs[i]).padStart(10,"0")+" 00000 n \n";
+  push(x+"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n"+xr+"\n%%EOF");
+  return new Blob(parts,{type:"application/pdf"});
+}
+async function saveBlob(blob,fname){
+  const msg=$("msg");
   try{
     if(downloads){await downloads.save({filename:fname,data:blob});msg.textContent="Saved. Check your downloads."}
     else{const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download=fname;document.body.appendChild(a);a.click();a.remove();msg.textContent="Your download should start now."}
   }catch(e){msg.textContent=(e&&e.code==="declined")?"Download cancelled.":"The download did not start. Press and hold the preview to save it."}
+}
+function baseName(){return(state.name.trim().replace(/[^A-Za-z0-9À-ÿ]+/g,"-")||"name")+"-stitched-print"}
+$("go").addEventListener("click",async()=>{
+  $("msg").textContent="";await render();
+  const b=await new Promise(r=>cv.toBlob(r,"image/png"));
+  const u=addDpi(new Uint8Array(await b.arrayBuffer()),300);
+  await saveBlob(new Blob([u],{type:"image/png"}),baseName()+".png");
+});
+$("gopdf").addEventListener("click",async()=>{
+  $("msg").textContent="";await render();
+  await saveBlob(await makePdf(cv),baseName()+".pdf");
 });
 
 (async()=>{
